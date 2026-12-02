@@ -18,6 +18,7 @@ let state = {
   searchAllRows: null,   // ✅ holds the FULL dataset while a global search is active
 };
 let _searchDebounce = null;
+let _searchToken = 0;   // guards against a slower earlier response overwriting a newer one
 
 // ─── TABLE DEFINITIONS ─────────────────────────────────────────────────────────
 const TABLES = {
@@ -823,23 +824,24 @@ async function loadTableData(pageKey) {
   const cont = document.getElementById('table-container');
   if (!cont) return;
 
-  // If a global search is active, route through the search path instead.
-  if (state.search && state.search.trim()) {
-    return loadSearchAll(pageKey);
-  }
-
   const params = { page: state.page, pageSize: state.pageSize };
   if (state.empFilter) params.emp_filter = state.empFilter;
+  // ✅ Server-side search: send the term to the backend (ILIKE over text columns),
+  // which also paginates the filtered set — no more fetch-all/client-filter.
+  if (state.search && state.search.trim()) params.q = state.search.trim();
 
+  const myToken = ++_searchToken;
   try {
-    // 🔒 Data fetch via backend API (server-side paginated — normal browsing mode)
+    // 🔒 Data fetch via backend API (server-side paginated + searched)
     const res = await tables.list(tbl.name, params);
+    if (myToken !== _searchToken) return;   // a newer keystroke/page superseded this response
     const rows = res?.data || [];
-    state.searchAllRows = null;          // not in search mode
+    state.searchAllRows = null;
     state.tableData     = rows;
     state.totalCount    = res?.count || 0;
     renderTableHTML(tbl, rows, pageKey);
   } catch(e) {
+    if (myToken !== _searchToken) return;
     cont.innerHTML = `<div class="empty-state"><div class="icon">⚠️</div>${e.message}</div>`;
   }
 }
@@ -949,38 +951,23 @@ function escHtml(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replac
 
 function changePage(d) {
   state.page = Math.max(0, state.page + d);
-  // In search mode, just re-slice the cached dataset (no refetch needed).
-  if (state.search && state.search.trim() && state.searchAllRows) {
-    renderSearchPage(state.currentTable);
-  } else {
-    loadTableData(state.currentTable);
-  }
+  loadTableData(state.currentTable);   // server paginates in both normal and search mode
 }
 
-// ✅ FIXED: debounced GLOBAL search across ALL records (not just current page).
+// Debounced server-side search (ILIKE on the backend across text columns).
 function onSearch(v) {
   state.search = v;
   state.page = 0;
   clearTimeout(_searchDebounce);
   _searchDebounce = setTimeout(() => {
-    if (state.search && state.search.trim()) {
-      loadSearchAll(state.currentTable);          // fetch-all + client filter/paginate
-    } else {
-      state.searchAllRows = null;                  // exit search mode
-      loadTableData(state.currentTable);           // back to server pagination
-    }
+    loadTableData(state.currentTable);
   }, 300);
 }
 
 function onEmpFilter(v) {
   state.empFilter = v;
   state.page = 0;
-  state.searchAllRows = null;                       // emp filter changed → refetch dataset
-  if (state.search && state.search.trim()) {
-    loadSearchAll(state.currentTable);
-  } else {
-    loadTableData(state.currentTable);
-  }
+  loadTableData(state.currentTable);
 }
 
 // Refresh = drop any cached search dataset and reload from the server.

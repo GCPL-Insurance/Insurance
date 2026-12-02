@@ -91,6 +91,9 @@ router.get('/employee-full/:empId', async (req, res) => {
     { name: 'insurance_enrollment_manual',    col: 'emp_id' },
     { name: 'renewal_enrollment_2026_27',     col: 'emp_id' },           // ✅ ADDED: renewal enrollment
     { name: 'renewal_enrollment_insured_2026_27', col: 'emp_id' },       // ✅ ADDED: renewal insured members
+    { name: 'insurance_dependents_26_27',          col: 'emp_id' },      // ✅ 26-27 dependents
+    { name: 'employee_gmc_claims_26_27',           col: 'emp_id' },      // ✅ 26-27 claims
+    { name: 'employee_gmc_actual_deduction_26_27', col: 'emp_id' },      // ✅ 26-27 actual deductions
   ];
 
   const views = [
@@ -105,6 +108,10 @@ router.get('/employee-full/:empId', async (req, res) => {
     'vw_total_premium_exit_employee', 'vw_ctc_gmc_slab_timeline',
     'vw_employee_net_balance_2025_26',  // ✅ ADDED: consolidated 25-26 financial data
     'vw_renewal_ctc_gmc',               // ✅ ADDED: increment-aware CTC GMC/month for display
+    // ✅ 26-27 financial views (shown alongside 25-26 in the full view)
+    'vw_employee_ctc_gmc_total_26_27', 'vw_employee_premium_total_26_27',
+    'vw_employee_gmc_net_recoverable_26_27', 'vw_employee_dependent_premium_26_27',
+    'vw_employee_net_balance_2026_27',
   ];
 
   // Run all in parallel; isolate errors per source so one failure doesn't kill the whole response

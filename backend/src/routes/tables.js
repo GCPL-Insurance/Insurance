@@ -58,6 +58,16 @@ const EMP_FILTER_COL = {
   user_concerns:                 'emp_id',
 };
 
+// Text columns to ILIKE when a ?q= search term is supplied (server-side search).
+// Only columns known to exist on each table are listed. Unlisted tables fall back
+// to ILIKE on their emp_id column.
+const SEARCH_COLS = {
+  employees:               ['emp_id','emp_name','department','designation','unit','email_id','mobile_number','status','insurance_type'],
+  insurance_dependents:    ['emp_id','insured_name','relationship'],
+  employee_gmc_enrollment: ['emp_id','emp_name','department','designation','email_id','enrollment_status'],
+  employee_gmc_claims:     ['emp_id','benef_name','hospital_name','claim_status','claim_type'],
+};
+
 // Tables employees are allowed to write to via the generic endpoint
 const EMPLOYEE_WRITABLE = new Set(['user_concerns', 'employee_gmc_enrollment', 'employee_gmc_enrollment_insured']);
 
@@ -78,7 +88,7 @@ function parsePagination(page, pageSize) {
 router.get('/:table', async (req, res) => {
   const { table } = req.params;
   const { role, emp_id } = req.user;
-  const { page, pageSize, emp_filter, all } = req.query;
+  const { page, pageSize, emp_filter, all, q: searchTerm } = req.query;
 
   if (!checkAccess(table, 'read', role)) {
     return res.status(403).json({ error: 'Access denied to this table' });
@@ -86,10 +96,7 @@ router.get('/:table', async (req, res) => {
 
   const { page: pg, pageSize: ps, offset } = parsePagination(page, pageSize);
 
-  // ✅ SEARCH-ALL MODE: when ?all=1 is passed, return the full dataset (up to a
-  // safe cap) so the frontend can search across EVERY record, not just one page.
-  // This fixes the bug where searching (e.g. blood group "O+") only matched rows
-  // on the currently visible page.
+  // ?all=1 returns the full dataset (up to a safe cap) for bulk export.
   const fetchAll = all === '1' || all === 'true';
   const ALL_CAP = 5000; // hard upper bound to protect the server
 
@@ -101,11 +108,26 @@ router.get('/:table', async (req, res) => {
     q = q.eq(col, emp_id);
   } else if (emp_filter) {
     const col = EMP_FILTER_COL[table] || 'emp_id';
-    // Support all search formats: exact (U3-1445), partial (1445), no-prefix (U31445), uppercase insensitive
-    const searchVal = emp_filter.trim();
-    // Use ilike for flexible partial matching across all emp_id formats
-    q = q.eq(col, searchVal);
+    q = q.eq(col, emp_filter.trim());
   }
+
+  // ✅ SERVER-SIDE SEARCH: when ?q= is supplied, ILIKE across this table's text
+  // columns on the SERVER. Replaces the old "fetch-all then filter in the browser"
+  // path, which silently capped at ~1000 UNORDERED rows — so rows went missing
+  // intermittently and name searches failed.
+  const term = (searchTerm || '').trim();
+  if (term) {
+    const safe = term.replace(/[,()*%\\]/g, ' ').trim();   // strip PostgREST filter-string specials
+    const cols = SEARCH_COLS[table] || (EMP_FILTER_COL[table] ? [EMP_FILTER_COL[table]] : []);
+    if (safe && cols.length) {
+      q = q.or(cols.map(c => `${c}.ilike.%${safe}%`).join(','));
+    }
+  }
+
+  // Deterministic ordering so paged results never come back in random physical
+  // order (the root cause of "the data exists but the row doesn't show").
+  const orderCol = EMP_FILTER_COL[table];
+  if (orderCol) q = q.order(orderCol, { ascending: true });
 
   q = fetchAll ? q.range(0, ALL_CAP - 1) : q.range(offset, offset + ps - 1);
 
