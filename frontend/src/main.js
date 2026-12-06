@@ -5996,11 +5996,8 @@ function adminEnrollRow(r) {
     LOGGED_IN_NOT_VISITED: '<span class="badge badge-blue">Logged In</span>',
     NEVER_LOGGED_IN:       '<span class="badge badge-red">Never Logged In</span>',
   }[r.stage] || r.stage;
-  const actions = r.stage === 'SUBMITTED' ? '<span style="color:var(--text3)">—</span>' : `
-    <div style="display:flex;gap:4px">
-      <button class="btn btn-secondary btn-sm" title="Send reminder email" onclick="admEnrollRemind('${r.emp_id}', this)">📧</button>
-      <button class="btn btn-secondary btn-sm" title="${r.mobile_number ? 'Open WhatsApp reminder' : 'No mobile number on record'}" onclick="admEnrollWhatsApp('${r.emp_id}','${r.mobile_number||''}')" ${r.mobile_number ? '' : 'disabled'}>📱</button>
-    </div>`;
+  const actions = r.stage === 'SUBMITTED' ? '<span style="color:var(--text3)">—</span>'
+    : `<button class="btn btn-secondary btn-sm" title="Send reminder (email + WhatsApp)" onclick="admEnrollRemind('${r.emp_id}', this)">🔔 Remind</button>`;
   return `<tr data-stage="${r.stage}" data-search="${(r.emp_id+' '+(r.full_name||'')).toLowerCase()}">
     <td><code>${r.emp_id}</code></td>
     <td>${r.full_name || '—'}</td>
@@ -6013,42 +6010,29 @@ function adminEnrollRow(r) {
   </tr>`;
 }
 
-// Shared reminder text (used for WhatsApp; the email version is built server-side
-// in the send-enrollment-reminder edge function with the same two messages).
-function _enrollReminderText(name) {
-  const today = new Date().toLocaleDateString('en-IN', { day:'numeric', month:'long', year:'numeric' });
-  return `Dear ${name || 'Employee'},\n\n`
-    + `Reminder: your GMC insurance enrollment for 2026-27 is not yet submitted.\n\n`
-    + `The LAST DATE to submit is TODAY (${today}).\n\n`
-    + `If you do not enrol by today, your insurance will be processed as a Self-only policy with Rs.3,00,000 sum insured (no changes). Dependents cannot be added — and this applies to future renewals too: if you miss enrollment now, dependents cannot be added in later renewal years either.\n\n`
-    + `Please log in and complete your enrollment: ${location.origin}\n\n`
-    + `— GCPL Insurance / OHC`;
-}
-
+// Fire the reminder through the backend, which sends BOTH channels:
+// email (Microsoft Graph) + WhatsApp (Meta approved template). Reports each result.
 async function admEnrollRemind(empId, btn) {
-  if (!confirm(`Send enrollment reminder email to ${empId}?`)) return;
+  if (!confirm(`Send enrollment reminder (email + WhatsApp) to ${empId}?`)) return;
   const prev = btn ? btn.textContent : '';
   if (btn) { btn.disabled = true; btn.textContent = '…'; }
   try {
     const res = await enrollmentAdmin.remind(empId);
-    if (res && res.sent) showToast(`Reminder email sent to ${empId}`, 'success');
-    else showToast(`Not sent: ${res?.error || res?.skipped || 'unknown'}`, 'warn');
-  } catch (e) {
-    showToast(`Failed: ${e.message}`, 'error');
+    const e = res?.email?.sent, w = res?.whatsapp?.sent;
+    if (e || w) {
+      const parts = [
+        e ? '✉️ email sent' : `✉️ email: ${res?.email?.error || 'no'}`,
+        w ? '📱 WhatsApp sent' : `📱 WhatsApp: ${res?.whatsapp?.error || 'no'}`,
+      ];
+      showToast(`${empId}: ${parts.join(' · ')}`, (e && w) ? 'success' : 'warn');
+    } else {
+      showToast(`Not sent: ${res?.error || res?.skipped || 'unknown'}`, 'warn');
+    }
+  } catch (err) {
+    showToast(`Failed: ${err.message}`, 'error');
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = prev || '📧'; }
+    if (btn) { btn.disabled = false; btn.textContent = prev || '🔔 Remind'; }
   }
-}
-
-function admEnrollWhatsApp(empId, mobile) {
-  if (!mobile) { showToast(`No mobile number on record for ${empId}`, 'error'); return; }
-  const row = (window._admEnrollRows || []).find(r => String(r.emp_id) === String(empId));
-  let d = String(mobile).replace(/\D/g, '');
-  if (d.length === 10) d = '91' + d;
-  else if (d.length === 11 && d.startsWith('0')) d = '91' + d.slice(1);
-  // 12-digit starting 91 is already correct
-  const url = `https://wa.me/${d}?text=${encodeURIComponent(_enrollReminderText(row?.full_name || ''))}`;
-  window.open(url, '_blank');
 }
 
 function admEnrollProgFilter(searchVal) {
@@ -6064,7 +6048,6 @@ function admEnrollProgFilter(searchVal) {
 window.renderAdminEnrollmentProgress = renderAdminEnrollmentProgress;
 window.admEnrollProgFilter = admEnrollProgFilter;
 window.admEnrollRemind = admEnrollRemind;
-window.admEnrollWhatsApp = admEnrollWhatsApp;
 
 async function renderAdminRenewalProgress() {
   const c = document.getElementById('content');
