@@ -1217,7 +1217,7 @@ router.post('/enrollment/admin/remind', requireAuth, async (req, res) => {
     const r = await fetch(`${base}/functions/v1/send-enrollment-reminder`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY || ''}` },
-      body: JSON.stringify({ emp_id: empId, force: !!req.body?.force }),
+      body: JSON.stringify({ emp_id: empId, force: !!req.body?.force, secret: process.env.RENEWAL_FN_SECRET || process.env.FUNCTION_SECRET || '' }),
     });
     const out = await r.json().catch(() => ({}));
     if (!r.ok || out?.sent === false) {
