@@ -294,6 +294,8 @@ export const adminEnrollment = {
 // ─── GMC Renewal 2026-27 ──────────────────────────────────────────────────────
 export const enrollmentAdmin = {
   progress: () => apiFetch('/auth/enrollment/admin/progress'),
+  remind: (emp_id, force = false) =>
+    apiFetch('/auth/enrollment/admin/remind', { method: 'POST', body: JSON.stringify({ emp_id, force }) }),
 };
 
 export const renewal = {

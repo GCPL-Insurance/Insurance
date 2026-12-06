@@ -1168,6 +1168,26 @@ router.get('/enrollment/admin/progress', requireAuth, async (req, res) => {
     rows = rows.concat(data || []);
     if (!data || data.length < PAGE) break;
   }
+  // Attach mobile_number (+ email fallback) from employees so the progress UI can
+  // trigger email/WhatsApp reminders. Non-fatal if it fails.
+  try {
+    const ids = rows.map(r => r.emp_id).filter(Boolean);
+    if (ids.length) {
+      const map = {};
+      for (let from = 0; from < ids.length; from += 1000) {
+        const { data: emps } = await supabase
+          .from('employees')
+          .select('emp_id, mobile_number, email_id')
+          .in('emp_id', ids.slice(from, from + 1000));
+        (emps || []).forEach(e => { map[e.emp_id] = e; });
+      }
+      rows.forEach(r => {
+        const e = map[r.emp_id];
+        if (e) { r.mobile_number = e.mobile_number || null; if (!r.email_id) r.email_id = e.email_id || null; }
+      });
+    }
+  } catch (_) { /* non-fatal */ }
+
   const totals = {
     total_eligible:        rows.length,
     submitted:             rows.filter(r => r.stage === 'SUBMITTED').length,
@@ -1178,6 +1198,35 @@ router.get('/enrollment/admin/progress', requireAuth, async (req, res) => {
   totals.progress_percent = totals.total_eligible
     ? Math.round((totals.submitted / totals.total_eligible) * 100) : 0;
   res.json({ data: rows, totals });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ADMIN: POST /api/auth/enrollment/admin/remind  — manually send a reminder email
+// Body: { emp_id, force? }. Delegates to the send-enrollment-reminder edge fn and
+// AWAITS the result so the admin gets real success/fail feedback.
+// ─────────────────────────────────────────────────────────────────────────────
+router.post('/enrollment/admin/remind', requireAuth, async (req, res) => {
+  if (!['admin', 'hr'].includes(req.user.role)) return res.status(403).json({ error: 'Admin/HR only' });
+  const empId = String(req.body?.emp_id || '').trim();
+  if (!empId) return res.status(400).json({ error: 'emp_id required' });
+
+  const base = process.env.SUPABASE_URL;
+  if (!base) return res.status(500).json({ error: 'SUPABASE_URL not configured' });
+
+  try {
+    const r = await fetch(`${base}/functions/v1/send-enrollment-reminder`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY || ''}` },
+      body: JSON.stringify({ emp_id: empId, force: !!req.body?.force }),
+    });
+    const out = await r.json().catch(() => ({}));
+    if (!r.ok || out?.sent === false) {
+      return res.status(r.ok ? 200 : 502).json({ sent: false, error: out?.error || out?.skipped || `HTTP ${r.status}`, ...out });
+    }
+    return res.json({ sent: true, ...out });
+  } catch (e) {
+    return res.status(502).json({ sent: false, error: e.message });
+  }
 });
 
 export default router;
