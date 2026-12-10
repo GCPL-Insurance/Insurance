@@ -2776,6 +2776,7 @@ function renderEnrollStep3() {
   ) : '';
 
   return `
+  ${fwLaunchCard()}
   ${renderSumInsuredCard(true)}
   ${editFormHtml}
   ${addBarHtml}
@@ -2991,6 +2992,261 @@ function enrollStep3Next() {
 
   calcPremiumSummary();
   renderEnrollStep(5);
+}
+
+// ══════════════════════════ GUIDED FAMILY SETUP WIZARD ══════════════════════════
+// A simple step-by-step popup so employees don't have to use the manual
+// "select relationship → Add → fill → Save & Close" flow. Walks through parents,
+// marital status (+ marriage date) → spouse, children, then sum insured, and writes
+// the result straight into enrollState.dependents / selectedSI.
+let famWiz = null;
+const FW_TOTAL = 4;
+const FW_BTN_SEC = 'padding:10px 16px;border:1px solid #e2e8f0;background:#fff;border-radius:9px;font-weight:600;cursor:pointer;color:#64748b;font-size:13px';
+const FW_BTN_PRI = 'flex:1;padding:10px 16px;border:none;background:#1d4ed8;color:#fff;border-radius:9px;font-weight:700;cursor:pointer;font-size:13px';
+const _fwEsc = s => String(s||'').replace(/"/g,'&quot;');
+
+function fwLaunchCard() {
+  const n = (enrollState.dependents||[]).length;
+  return `
+  <div class="section-card" style="border:2px solid #93c5fd;background:#eff6ff">
+    <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+      <div style="font-size:30px">🧭</div>
+      <div style="flex:1;min-width:200px">
+        <div style="font-size:15px;font-weight:800;color:#0f172a">Guided Family Setup${n?` · ${n} added`:''}</div>
+        <div style="font-size:12.5px;color:#475569;margin-top:2px">Answer a few simple questions and we'll add your parents, spouse and children and help you pick your cover — no forms to figure out.</div>
+      </div>
+      <button class="btn btn-primary" onclick="openFamilyWizard()">${n?'Edit in Guided Setup':'Start Guided Setup'} →</button>
+    </div>
+    <div style="font-size:11px;color:var(--text3);margin-top:8px">Prefer manual entry? You can still use the Sum Insured and Add Dependents options below.</div>
+  </div>`;
+}
+
+function openFamilyWizard() {
+  const deps = enrollState.dependents || [];
+  const find = rel => deps.find(d => d.relationship === rel);
+  const fa = find('Father') || find('Father-in-Law');
+  const mo = find('Mother') || find('Mother-in-Law');
+  const inlaw = !!(find('Father-in-Law') || find('Mother-in-Law'));
+  const sp = find('Spouse');
+  const kids = deps.filter(d => ['Son','Daughter'].includes(d.relationship))
+                   .map(d => ({ name: d.name || '', dob: d.dob || '', rel: d.relationship }));
+  famWiz = {
+    step: 1, inlaw,
+    father: { add: !!fa, name: fa?.name || '', dob: fa?.dob || '' },
+    mother: { add: !!mo, name: mo?.name || '', dob: mo?.dob || '' },
+    marital: sp ? 'married' : (enrollState.maritalStatus || ''),
+    marriageDate: enrollState.marriageDate || sp?.marriage_date || '',
+    spouse: { name: sp?.name || '', dob: sp?.dob || '' },
+    children: kids,
+    si: enrollState.selectedSI || 0,
+  };
+  window.famWiz = famWiz;
+  let ov = document.getElementById('fam-wiz-overlay');
+  if (!ov) { ov = document.createElement('div'); ov.id = 'fam-wiz-overlay'; document.body.appendChild(ov); }
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.6);z-index:99999;display:flex;align-items:center;justify-content:center;padding:14px';
+  renderFamilyWizard();
+}
+function closeFamilyWizard() { const ov = document.getElementById('fam-wiz-overlay'); if (ov) ov.remove(); }
+function fwGoto(n) { famWiz.step = Math.max(1, Math.min(FW_TOTAL, n)); renderFamilyWizard(); }
+
+function fwDot(n, label) {
+  const active = famWiz.step === n, done = famWiz.step > n;
+  return `<div style="flex:1;text-align:center">
+    <div style="width:24px;height:24px;border-radius:50%;margin:0 auto 3px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:800;${active?'background:#1d4ed8;color:#fff':done?'background:#059669;color:#fff':'background:#e2e8f0;color:#94a3b8'}">${done?'✓':n}</div>
+    <div style="font-size:10px;font-weight:600;color:${active?'#1d4ed8':done?'#059669':'#94a3b8'}">${label}</div></div>`;
+}
+
+function fwPersonBlock(key, label, icon, maxDate) {
+  const p = famWiz[key];
+  return `
+  <div style="border:1.5px solid #e5e7eb;border-radius:12px;padding:12px 14px;margin-bottom:10px">
+    <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;color:#0f172a;cursor:pointer">
+      <input type="checkbox" ${p.add?'checked':''} onclick="famWiz.${key}.add=this.checked;renderFamilyWizard()" style="width:17px;height:17px;accent-color:#1d4ed8">
+      ${icon} Add ${label}</label>
+    ${p.add ? `
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px">
+      <div><label style="font-size:11px;color:#64748b;font-weight:600">Full name</label>
+        <input value="${_fwEsc(p.name)}" oninput="famWiz.${key}.name=this.value" placeholder="${label} name" style="width:100%;border:1.5px solid #e2e8f0;border-radius:8px;padding:8px 10px;font-size:13px"></div>
+      <div><label style="font-size:11px;color:#64748b;font-weight:600">Date of birth</label>
+        <input type="date" value="${p.dob||''}" max="${maxDate}" onchange="famWiz.${key}.dob=this.value" style="width:100%;border:1.5px solid #e2e8f0;border-radius:8px;padding:8px 10px;font-size:13px;color-scheme:light"></div>
+    </div>` : ''}
+  </div>`;
+}
+
+function renderFamilyWizard() {
+  const ov = document.getElementById('fam-wiz-overlay'); if (!ov || !famWiz) return;
+  let body = '';
+  if (famWiz.step === 1) body = fwStepParents();
+  else if (famWiz.step === 2) body = fwStepSpouse();
+  else if (famWiz.step === 3) body = fwStepChildren();
+  else body = fwStepSI();
+  ov.innerHTML = `
+  <div style="background:#fff;border-radius:16px;max-width:560px;width:100%;max-height:92vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.3)">
+    <div style="padding:16px 22px;border-bottom:1px solid #e5e7eb;display:flex;align-items:center;justify-content:space-between">
+      <div style="font-size:16px;font-weight:800;color:#0f172a">🧭 Guided Family Setup</div>
+      <button onclick="closeFamilyWizard()" style="background:none;border:none;font-size:20px;color:#94a3b8;cursor:pointer;line-height:1">✕</button>
+    </div>
+    <div style="display:flex;gap:4px;padding:14px 22px 0">${fwDot(1,'Parents')}${fwDot(2,'Spouse')}${fwDot(3,'Children')}${fwDot(4,'Cover')}</div>
+    <div style="padding:18px 22px;overflow-y:auto;min-height:0;flex:1">${body}</div>
+  </div>`;
+}
+
+function fwStepParents() {
+  const w = famWiz, today = new Date().toISOString().slice(0,10);
+  const faLbl = w.inlaw ? 'Father-in-law' : 'Father';
+  const moLbl = w.inlaw ? 'Mother-in-law' : 'Mother';
+  return `
+    <div style="font-size:14px;font-weight:700;color:#0f172a;margin-bottom:4px">Do you want to cover your parents?</div>
+    <div style="font-size:12px;color:#64748b;margin-bottom:14px">Optional. You can cover <b>one set only</b> — your parents <i>or</i> your parents-in-law (max 2, up to age 90). 10% co-pay applies on parental claims.</div>
+    <div style="display:flex;gap:8px;margin-bottom:16px">
+      <label style="flex:1;border:2px solid ${!w.inlaw?'#1d4ed8':'#e2e8f0'};background:${!w.inlaw?'#eff6ff':'#fff'};border-radius:10px;padding:10px;text-align:center;font-size:13px;font-weight:600;cursor:pointer">
+        <input type="radio" name="fw-ptype" ${!w.inlaw?'checked':''} onclick="famWiz.inlaw=false;renderFamilyWizard()" style="margin-right:6px">My parents</label>
+      <label style="flex:1;border:2px solid ${w.inlaw?'#1d4ed8':'#e2e8f0'};background:${w.inlaw?'#eff6ff':'#fff'};border-radius:10px;padding:10px;text-align:center;font-size:13px;font-weight:600;cursor:pointer">
+        <input type="radio" name="fw-ptype" ${w.inlaw?'checked':''} onclick="famWiz.inlaw=true;renderFamilyWizard()" style="margin-right:6px">My parents-in-law</label>
+    </div>
+    ${fwPersonBlock('father', faLbl, '👨', today)}
+    ${fwPersonBlock('mother', moLbl, '👩', today)}
+    <div style="display:flex;gap:10px;margin-top:18px">
+      <button onclick="closeFamilyWizard()" style="${FW_BTN_SEC}">Cancel</button>
+      <button onclick="fwNextFromParents()" style="${FW_BTN_PRI}">Continue →</button>
+    </div>`;
+}
+function fwNextFromParents() {
+  const doj = effectiveStartDate(enrollState.emp);
+  for (const key of ['father','mother']) {
+    const p = famWiz[key];
+    if (p.add) {
+      if (!p.name.trim() || !p.dob) { showToast(`Enter name and date of birth for ${famWiz.inlaw? (key==='father'?'father-in-law':'mother-in-law') : key}`, 'error'); return; }
+      if (completedAge(p.dob, doj) > 90) { showToast(`Parent's age cannot exceed 90 years`, 'error'); return; }
+    }
+  }
+  fwGoto(2);
+}
+
+function fwStepSpouse() {
+  const w = famWiz, today = new Date().toISOString().slice(0,10);
+  return `
+    <div style="font-size:14px;font-weight:700;color:#0f172a;margin-bottom:12px">Are you married?</div>
+    <div style="display:flex;gap:8px;margin-bottom:16px">
+      <label style="flex:1;border:2px solid ${w.marital==='married'?'#1d4ed8':'#e2e8f0'};background:${w.marital==='married'?'#eff6ff':'#fff'};border-radius:10px;padding:12px;text-align:center;font-size:13px;font-weight:700;cursor:pointer">
+        <input type="radio" name="fw-mar" ${w.marital==='married'?'checked':''} onclick="famWiz.marital='married';renderFamilyWizard()" style="margin-right:6px">💍 Married</label>
+      <label style="flex:1;border:2px solid ${w.marital==='unmarried'?'#1d4ed8':'#e2e8f0'};background:${w.marital==='unmarried'?'#eff6ff':'#fff'};border-radius:10px;padding:12px;text-align:center;font-size:13px;font-weight:700;cursor:pointer">
+        <input type="radio" name="fw-mar" ${w.marital==='unmarried'?'checked':''} onclick="famWiz.marital='unmarried';renderFamilyWizard()" style="margin-right:6px">Unmarried</label>
+    </div>
+    ${w.marital==='married' ? `
+    <div style="border:1.5px solid #e5e7eb;border-radius:12px;padding:12px 14px">
+      <div style="margin-bottom:10px"><label style="font-size:11px;color:#64748b;font-weight:600">Date of marriage</label>
+        <input type="date" value="${w.marriageDate||''}" max="${today}" onchange="famWiz.marriageDate=this.value" style="width:100%;border:1.5px solid #e2e8f0;border-radius:8px;padding:8px 10px;font-size:13px;color-scheme:light"></div>
+      <div style="font-size:13px;font-weight:700;color:#0f172a;margin-bottom:8px">👫 Spouse details</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <div><label style="font-size:11px;color:#64748b;font-weight:600">Full name</label>
+          <input value="${_fwEsc(w.spouse.name)}" oninput="famWiz.spouse.name=this.value" placeholder="Spouse name" style="width:100%;border:1.5px solid #e2e8f0;border-radius:8px;padding:8px 10px;font-size:13px"></div>
+        <div><label style="font-size:11px;color:#64748b;font-weight:600">Date of birth</label>
+          <input type="date" value="${w.spouse.dob||''}" max="${today}" onchange="famWiz.spouse.dob=this.value" style="width:100%;border:1.5px solid #e2e8f0;border-radius:8px;padding:8px 10px;font-size:13px;color-scheme:light"></div>
+      </div>
+      <p style="font-size:11px;color:#1d4ed8;margin-top:8px">ℹ️ Spouse must be at least 18 years old on your GMC inclusion date.</p>
+    </div>` : w.marital==='unmarried' ? `<div style="font-size:12px;color:#64748b;background:#f8fafc;border-radius:8px;padding:10px 12px">No spouse will be added. You can still add children in the next step if applicable.</div>` : ''}
+    <div style="display:flex;gap:10px;margin-top:18px">
+      <button onclick="fwGoto(1)" style="${FW_BTN_SEC}">← Back</button>
+      <button onclick="fwNextFromSpouse()" style="${FW_BTN_PRI}">Continue →</button>
+    </div>`;
+}
+function fwNextFromSpouse() {
+  if (!famWiz.marital) { showToast('Please select married or unmarried', 'error'); return; }
+  if (famWiz.marital === 'married') {
+    const s = famWiz.spouse;
+    if (!s.name.trim() || !s.dob) { showToast('Enter spouse name and date of birth', 'error'); return; }
+    if (completedAge(s.dob, effectiveStartDate(enrollState.emp)) < 18) { showToast('Spouse must be at least 18 years old', 'error'); return; }
+  }
+  fwGoto(3);
+}
+
+function fwStepChildren() {
+  const w = famWiz, today = new Date().toISOString().slice(0,10);
+  const rows = w.children.map((c, i) => `
+  <div style="border:1.5px solid #e5e7eb;border-radius:12px;padding:12px 14px;margin-bottom:10px">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+      <div style="font-size:13px;font-weight:700;color:#0f172a">🧒 Child ${i+1}</div>
+      <button onclick="famWiz.children.splice(${i},1);renderFamilyWizard()" style="background:#fee2e2;border:none;color:#dc2626;font-size:11px;font-weight:600;padding:4px 10px;border-radius:7px;cursor:pointer">Remove</button>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px">
+      <div><label style="font-size:11px;color:#64748b;font-weight:600">Full name</label>
+        <input value="${_fwEsc(c.name)}" oninput="famWiz.children[${i}].name=this.value" placeholder="Child name" style="width:100%;border:1.5px solid #e2e8f0;border-radius:8px;padding:8px 10px;font-size:13px"></div>
+      <div><label style="font-size:11px;color:#64748b;font-weight:600">Date of birth</label>
+        <input type="date" value="${c.dob||''}" max="${today}" onchange="famWiz.children[${i}].dob=this.value" style="width:100%;border:1.5px solid #e2e8f0;border-radius:8px;padding:8px 10px;font-size:13px;color-scheme:light"></div>
+      <div><label style="font-size:11px;color:#64748b;font-weight:600">Son / Daughter</label>
+        <select onchange="famWiz.children[${i}].rel=this.value" style="width:100%;border:1.5px solid #e2e8f0;border-radius:8px;padding:8px 10px;font-size:13px">
+          <option value="Son" ${c.rel==='Son'?'selected':''}>Son</option>
+          <option value="Daughter" ${c.rel==='Daughter'?'selected':''}>Daughter</option>
+        </select></div>
+    </div>
+  </div>`).join('');
+  return `
+    <div style="font-size:14px;font-weight:700;color:#0f172a;margin-bottom:4px">Add your children</div>
+    <div style="font-size:12px;color:#64748b;margin-bottom:14px">Up to <b>2 children</b> — unmarried, unemployed, below 25 years on your GMC inclusion date.</div>
+    ${rows || '<div style="font-size:12px;color:#64748b;background:#f8fafc;border-radius:8px;padding:10px 12px;margin-bottom:10px">No children added yet.</div>'}
+    ${w.children.length < 2
+      ? `<button onclick="famWiz.children.push({name:'',dob:'',rel:'Son'});renderFamilyWizard()" style="width:100%;padding:10px;border:1.5px dashed #93c5fd;background:#eff6ff;color:#1d4ed8;border-radius:10px;font-weight:700;cursor:pointer;font-size:13px">＋ Add ${w.children.length?'another ':''}child</button>`
+      : '<div style="font-size:12px;color:#059669;background:#f0fdf4;border:1px solid #a7f3d0;border-radius:8px;padding:8px 12px">Maximum 2 children reached.</div>'}
+    <div style="display:flex;gap:10px;margin-top:18px">
+      <button onclick="fwGoto(2)" style="${FW_BTN_SEC}">← Back</button>
+      <button onclick="fwNextFromChildren()" style="${FW_BTN_PRI}">Continue →</button>
+    </div>`;
+}
+function fwNextFromChildren() {
+  const doj = effectiveStartDate(enrollState.emp);
+  for (let i = 0; i < famWiz.children.length; i++) {
+    const c = famWiz.children[i];
+    if (!c.name.trim() || !c.dob) { showToast(`Enter name and date of birth for Child ${i+1}`, 'error'); return; }
+    if (completedAge(c.dob, doj) >= 25) { showToast(`Child ${i+1} must be below 25 years`, 'error'); return; }
+  }
+  fwGoto(4);
+}
+
+function fwStepSI() {
+  const ALLOWED_SI = [300000,400000,500000,600000,700000,1000000];
+  const allSI = [...new Set((enrollState.rateCards||[]).map(rc=>Number(rc.sum_insured)))].sort((a,b)=>a-b);
+  let siSet = allSI.filter(si=>ALLOWED_SI.includes(si)); if (!siSet.length) siSet = ALLOWED_SI.slice();
+  const cards = siSet.map(si => {
+    const sel = famWiz.si===si;
+    const label = si===300000?'Minimum':si===400000?'Enhanced':si===500000?'Premium':si===600000?'Elite':si===700000?'Super Elite':'Maximum';
+    return `<div onclick="famWiz.si=${si};renderFamilyWizard()" style="border:2px solid ${sel?'#1d4ed8':'#e2e8f0'};background:${sel?'#eff6ff':'#fff'};border-radius:12px;padding:14px;text-align:center;cursor:pointer;position:relative">
+      ${sel?'<div style="position:absolute;top:5px;right:8px;color:#1d4ed8;font-weight:800">✓</div>':''}
+      <div style="font-size:17px;font-weight:800;color:#0f172a">${enrollFmt(si)}</div>
+      <div style="font-size:11px;color:#64748b;margin-top:3px">${label}</div></div>`;
+  }).join('');
+  const names = [];
+  if (famWiz.father.add) names.push(famWiz.inlaw?'Father-in-law':'Father');
+  if (famWiz.mother.add) names.push(famWiz.inlaw?'Mother-in-law':'Mother');
+  if (famWiz.marital==='married') names.push('Spouse');
+  famWiz.children.forEach((c,i)=>names.push(`Child ${i+1}`));
+  return `
+    <div style="font-size:14px;font-weight:700;color:#0f172a;margin-bottom:4px">Choose your sum insured</div>
+    <div style="font-size:12px;color:#64748b;margin-bottom:6px">One family floater shared by all members. Minimum ₹3,00,000. <b style="color:#dc2626">Cannot be reduced in future renewals once approved.</b></div>
+    <div style="font-size:12px;color:#475569;background:#f8fafc;border-radius:8px;padding:8px 12px;margin-bottom:14px">Covering: <b>Self${names.length?' + '+names.join(' + '):''}</b></div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px">${cards}</div>
+    <div style="display:flex;gap:10px;margin-top:18px">
+      <button onclick="fwGoto(3)" style="${FW_BTN_SEC}">← Back</button>
+      <button onclick="fwFinish()" style="${FW_BTN_PRI}">✓ Done — Review Premium</button>
+    </div>`;
+}
+function fwFinish() {
+  if (!famWiz.si) { showToast('Please select a sum insured', 'error'); return; }
+  const empGender = enrollState.emp?.gender || 'Male';
+  let seq = 0;
+  const mk = (rel, name, dob, gender, extra) => ({ id: Date.now()+(seq++), relationship: rel, name: (name||'').trim(), dob, gender, _editing:false, ...(extra||{}) });
+  const deps = [];
+  if (famWiz.father.add) deps.push(mk(famWiz.inlaw?'Father-in-Law':'Father', famWiz.father.name, famWiz.father.dob, 'Male'));
+  if (famWiz.mother.add) deps.push(mk(famWiz.inlaw?'Mother-in-Law':'Mother', famWiz.mother.name, famWiz.mother.dob, 'Female'));
+  if (famWiz.marital==='married') deps.push(mk('Spouse', famWiz.spouse.name, famWiz.spouse.dob, empGender==='Male'?'Female':'Male', { marriage_date: famWiz.marriageDate || null }));
+  famWiz.children.forEach(c => deps.push(mk(c.rel, c.name, c.dob, c.rel==='Son'?'Male':'Female')));
+  enrollState.dependents  = deps;
+  enrollState.selectedSI  = famWiz.si;
+  enrollState.maritalStatus = famWiz.marital;
+  enrollState.marriageDate  = famWiz.marriageDate || '';
+  closeFamilyWizard();
+  renderEnrollStep(3);
+  showToast('Family details added. Review the premium below, then submit.', 'success');
 }
 
 // ── STEP 4: Premium Calculation (legacy — kept for Back button from Submit) ───
@@ -3577,6 +3833,14 @@ window.addDependent          = addDependent;
 window.removeDependent       = removeDependent;
 window.enrollStep2Next       = enrollStep2Next;
 window.enrollStep3Next       = enrollStep3Next;
+window.openFamilyWizard      = openFamilyWizard;
+window.closeFamilyWizard     = closeFamilyWizard;
+window.renderFamilyWizard    = renderFamilyWizard;
+window.fwGoto                = fwGoto;
+window.fwNextFromParents     = fwNextFromParents;
+window.fwNextFromSpouse      = fwNextFromSpouse;
+window.fwNextFromChildren    = fwNextFromChildren;
+window.fwFinish              = fwFinish;
 window.submitEnrollment      = submitEnrollment;
 window.enrollAutoSave        = enrollAutoSave;
 window.fmtDate               = fmtDate;
