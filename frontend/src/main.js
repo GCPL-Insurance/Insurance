@@ -2688,16 +2688,22 @@ function renderSumInsuredCard(onStep3) {
   </div>`;
 }
 
-// ── Manual date helpers (employees struggle with the calendar picker) ─────────
+// ── Manual date helpers — validated with pure arithmetic (NO Date round-trip,
+//    which previously shifted a day in IST and flagged every valid date invalid).
+function _todayIso() {
+  const t = new Date();
+  return `${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,'0')}-${String(t.getDate()).padStart(2,'0')}`;
+}
 function ddmmyyyyToIso(s) {
   const m = String(s || '').trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
   if (!m) return null;
   const dd = +m[1], mm = +m[2], yyyy = +m[3];
-  if (mm < 1 || mm > 12 || dd < 1 || dd > 31 || yyyy < 1900) return null;
+  if (mm < 1 || mm > 12 || yyyy < 1900) return null;
+  const leap = (yyyy % 4 === 0 && yyyy % 100 !== 0) || yyyy % 400 === 0;
+  const dim = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  if (dd < 1 || dd > dim[mm - 1]) return null;     // rejects 31/02, 30/02, etc.
   const iso = `${yyyy}-${String(mm).padStart(2,'0')}-${String(dd).padStart(2,'0')}`;
-  const dt = new Date(iso + 'T00:00:00');
-  if (isNaN(dt.getTime()) || dt.getUTCMonth() + 1 !== mm || dt.getUTCDate() !== dd) return null; // reject 31/02 etc.
-  if (dt > new Date()) return null; // no future dates
+  if (iso > _todayIso()) return null;              // no future dates (string compare, TZ-safe)
   return iso;
 }
 function isoToDdmmyyyy(iso) {
@@ -2745,6 +2751,17 @@ function enrollSetDepDob(idx, raw) {
   d._dobText = raw; d.dob = ddmmyyyyToIso(raw) || '';
   refreshPremiumPreview();
 }
+// From the calendar picker (value is ISO yyyy-mm-dd) → mirror into the manual field.
+function enrollSetDepDobIso(idx, iso) {
+  const d = enrollState.dependents[idx]; if (!d) return;
+  d.dob = iso || '';
+  d._dobText = iso ? isoToDdmmyyyy(iso) : '';
+  renderEnrollStep(3);
+}
+function enrollSetMarriageDateIso(iso) {
+  enrollState.marriageDate = iso ? isoToDdmmyyyy(iso) : '';
+  renderEnrollStep(3);
+}
 
 // ── STEP 3 cards: marital status + tick-to-add members ────────────────────────
 function renderEnrollMaritalCard() {
@@ -2762,11 +2779,15 @@ function renderEnrollMaritalCard() {
         <input type="radio" name="enr-mar" ${m==='unmarried'?'checked':''} onclick="enrollSetMarital('unmarried')" style="margin-right:6px">Unmarried</label>
     </div>
     ${m==='married' ? `
-    <div style="max-width:280px">
+    <div style="max-width:300px">
       <label style="font-size:12px;color:var(--text3);font-weight:600">Date of Marriage</label>
-      <input value="${_fwEsc(raw)}" oninput="enrollSetMarriageDate(this.value)" placeholder="DD/MM/YYYY" maxlength="10" inputmode="numeric"
-        style="width:100%;border:1.5px solid ${bad?'#fca5a5':'#e2e8f0'};border-radius:8px;padding:9px 11px;font-size:13px">
-      <div style="font-size:10px;color:${bad?'#dc2626':'var(--text3)'};margin-top:3px">${bad?'Enter a valid date as DD/MM/YYYY':'Type the date as DD/MM/YYYY (e.g. 14/02/2015)'}</div>
+      <div style="display:flex;gap:6px">
+        <input value="${_fwEsc(raw)}" oninput="enrollSetMarriageDate(this.value)" onchange="renderEnrollStep(3)" placeholder="DD/MM/YYYY" maxlength="10" inputmode="numeric"
+          style="flex:1;min-width:0;border:1.5px solid ${bad?'#fca5a5':'#e2e8f0'};border-radius:8px;padding:9px 11px;font-size:13px">
+        <input type="date" value="${ddmmyyyyToIso(raw)||''}" max="${_todayIso()}" onchange="enrollSetMarriageDateIso(this.value)" title="Pick from calendar"
+          style="width:46px;flex-shrink:0;border:1.5px solid #e2e8f0;border-radius:8px;padding:7px;color-scheme:light">
+      </div>
+      <div style="font-size:10px;color:${bad?'#dc2626':'var(--text3)'};margin-top:3px">${bad?'Enter a valid date as DD/MM/YYYY':'Type DD/MM/YYYY (e.g. 14/02/2015), or 📅 pick'}</div>
     </div>` : ''}
   </div>`;
 }
@@ -2789,9 +2810,13 @@ function renderEnrollMembersCard() {
         <input value="${_fwEsc(d.name)}" oninput="enrollSetDepName(${i},this.value)" placeholder="Full name"
           style="width:100%;border:1.5px solid #e2e8f0;border-radius:8px;padding:8px 10px;font-size:13px"></div>
       <div><label style="font-size:11px;color:var(--text3);font-weight:600">Date of Birth</label>
-        <input value="${_fwEsc(raw)}" oninput="enrollSetDepDob(${i},this.value)" placeholder="DD/MM/YYYY" maxlength="10" inputmode="numeric"
-          style="width:100%;border:1.5px solid ${bad?'#fca5a5':'#e2e8f0'};border-radius:8px;padding:8px 10px;font-size:13px">
-        <div style="font-size:10px;color:${bad?'#dc2626':'var(--text3)'};margin-top:2px">${bad?'Invalid — use DD/MM/YYYY':'DD/MM/YYYY'}</div></div>
+        <div style="display:flex;gap:6px">
+          <input value="${_fwEsc(raw)}" oninput="enrollSetDepDob(${i},this.value)" onchange="renderEnrollStep(3)" placeholder="DD/MM/YYYY" maxlength="10" inputmode="numeric"
+            style="flex:1;min-width:0;border:1.5px solid ${bad?'#fca5a5':'#e2e8f0'};border-radius:8px;padding:8px 10px;font-size:13px">
+          <input type="date" value="${d.dob||''}" max="${_todayIso()}" onchange="enrollSetDepDobIso(${i},this.value)" title="Pick from calendar"
+            style="width:46px;flex-shrink:0;border:1.5px solid #e2e8f0;border-radius:8px;padding:6px;color-scheme:light">
+        </div>
+        <div style="font-size:10px;color:${bad?'#dc2626':'var(--text3)'};margin-top:2px">${bad?'Invalid — use DD/MM/YYYY':'Type DD/MM/YYYY, or 📅 pick'}</div></div>
     </div>`;
   }
 
@@ -3998,6 +4023,8 @@ window.enrollAddChild        = enrollAddChild;
 window.enrollSetChildRel     = enrollSetChildRel;
 window.enrollSetDepName      = enrollSetDepName;
 window.enrollSetDepDob       = enrollSetDepDob;
+window.enrollSetDepDobIso    = enrollSetDepDobIso;
+window.enrollSetMarriageDateIso = enrollSetMarriageDateIso;
 window.openFamilyWizard      = openFamilyWizard;
 window.closeFamilyWizard     = closeFamilyWizard;
 window.renderFamilyWizard    = renderFamilyWizard;
