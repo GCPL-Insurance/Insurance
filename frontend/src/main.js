@@ -2688,6 +2688,161 @@ function renderSumInsuredCard(onStep3) {
   </div>`;
 }
 
+// ── Manual date helpers (employees struggle with the calendar picker) ─────────
+function ddmmyyyyToIso(s) {
+  const m = String(s || '').trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (!m) return null;
+  const dd = +m[1], mm = +m[2], yyyy = +m[3];
+  if (mm < 1 || mm > 12 || dd < 1 || dd > 31 || yyyy < 1900) return null;
+  const iso = `${yyyy}-${String(mm).padStart(2,'0')}-${String(dd).padStart(2,'0')}`;
+  const dt = new Date(iso + 'T00:00:00');
+  if (isNaN(dt.getTime()) || dt.getUTCMonth() + 1 !== mm || dt.getUTCDate() !== dd) return null; // reject 31/02 etc.
+  if (dt > new Date()) return null; // no future dates
+  return iso;
+}
+function isoToDdmmyyyy(iso) {
+  const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : '';
+}
+
+// ── Member entry handlers (tick-to-add model) ─────────────────────────────────
+function enrollSetMarital(status) {
+  enrollState.maritalStatus = status;
+  if (status === 'unmarried') {
+    enrollState.dependents = enrollState.dependents.filter(d => d.relationship !== 'Spouse');
+    enrollState.marriageDate = '';
+  }
+  renderEnrollStep(3);
+}
+function enrollSetMarriageDate(raw) { enrollState.marriageDate = raw; }
+
+function enrollToggleRel(rel, on) {
+  const has = enrollState.dependents.some(d => d.relationship === rel);
+  if (on && !has) {
+    const gender = ['Father','Father-in-Law'].includes(rel) ? 'Male'
+                 : ['Mother','Mother-in-Law'].includes(rel) ? 'Female'
+                 : (enrollState.emp?.gender === 'Male' ? 'Female' : 'Male');
+    enrollState.dependents.push({ id: Date.now(), relationship: rel, name: '', dob: '', _dobText: '', gender });
+  } else if (!on) {
+    enrollState.dependents = enrollState.dependents.filter(d => d.relationship !== rel);
+  }
+  renderEnrollStep(3);
+}
+function enrollAddChild() {
+  const n = enrollState.dependents.filter(d => ['Son','Daughter'].includes(d.relationship)).length;
+  if (n >= 2) { showToast('Maximum 2 children', 'error'); return; }
+  enrollState.dependents.push({ id: Date.now(), relationship: 'Son', name: '', dob: '', _dobText: '', gender: 'Male' });
+  renderEnrollStep(3);
+}
+function enrollSetChildRel(idx, rel) {
+  const d = enrollState.dependents[idx]; if (!d) return;
+  d.relationship = rel; d.gender = rel === 'Son' ? 'Male' : 'Female';
+  renderEnrollStep(3);
+}
+function enrollSetDepName(idx, val) { const d = enrollState.dependents[idx]; if (d) d.name = val; refreshPremiumPreview(); }
+function enrollSetDepDob(idx, raw) {
+  const d = enrollState.dependents[idx]; if (!d) return;
+  d._dobText = raw; d.dob = ddmmyyyyToIso(raw) || '';
+  refreshPremiumPreview();
+}
+
+// ── STEP 3 cards: marital status + tick-to-add members ────────────────────────
+function renderEnrollMaritalCard() {
+  let m = enrollState.maritalStatus;
+  if (!m && enrollState.dependents.some(d => d.relationship === 'Spouse')) m = 'married';
+  const raw = enrollState.marriageDate || '';
+  const bad = raw && !ddmmyyyyToIso(raw);
+  return `
+  <div class="section-card">
+    <div class="section-title">💍 Marital Status</div>
+    <div style="display:flex;gap:10px;${m==='married'?'margin-bottom:14px':''}">
+      <label style="flex:1;border:2px solid ${m==='married'?'#1d4ed8':'#e2e8f0'};background:${m==='married'?'#eff6ff':'#fff'};border-radius:10px;padding:12px;text-align:center;font-size:14px;font-weight:700;cursor:pointer">
+        <input type="radio" name="enr-mar" ${m==='married'?'checked':''} onclick="enrollSetMarital('married')" style="margin-right:6px">Married</label>
+      <label style="flex:1;border:2px solid ${m==='unmarried'?'#1d4ed8':'#e2e8f0'};background:${m==='unmarried'?'#eff6ff':'#fff'};border-radius:10px;padding:12px;text-align:center;font-size:14px;font-weight:700;cursor:pointer">
+        <input type="radio" name="enr-mar" ${m==='unmarried'?'checked':''} onclick="enrollSetMarital('unmarried')" style="margin-right:6px">Unmarried</label>
+    </div>
+    ${m==='married' ? `
+    <div style="max-width:280px">
+      <label style="font-size:12px;color:var(--text3);font-weight:600">Date of Marriage</label>
+      <input value="${_fwEsc(raw)}" oninput="enrollSetMarriageDate(this.value)" placeholder="DD/MM/YYYY" maxlength="10" inputmode="numeric"
+        style="width:100%;border:1.5px solid ${bad?'#fca5a5':'#e2e8f0'};border-radius:8px;padding:9px 11px;font-size:13px">
+      <div style="font-size:10px;color:${bad?'#dc2626':'var(--text3)'};margin-top:3px">${bad?'Enter a valid date as DD/MM/YYYY':'Type the date as DD/MM/YYYY (e.g. 14/02/2015)'}</div>
+    </div>` : ''}
+  </div>`;
+}
+
+function renderEnrollMembersCard() {
+  const deps = enrollState.dependents;
+  let married = enrollState.maritalStatus === 'married' || (!enrollState.maritalStatus && deps.some(d => d.relationship === 'Spouse'));
+  const has   = rel => deps.some(d => d.relationship === rel);
+  const idxOf = rel => deps.findIndex(d => d.relationship === rel);
+  const hasParents = has('Father') || has('Mother');
+  const hasInLaws  = has('Father-in-Law') || has('Mother-in-Law');
+
+  function depNameDob(i) {
+    const d = deps[i];
+    const raw = d._dobText != null && d._dobText !== '' ? d._dobText : isoToDdmmyyyy(d.dob);
+    const bad = raw && !ddmmyyyyToIso(raw);
+    return `
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px">
+      <div><label style="font-size:11px;color:var(--text3);font-weight:600">Full Name</label>
+        <input value="${_fwEsc(d.name)}" oninput="enrollSetDepName(${i},this.value)" placeholder="Full name"
+          style="width:100%;border:1.5px solid #e2e8f0;border-radius:8px;padding:8px 10px;font-size:13px"></div>
+      <div><label style="font-size:11px;color:var(--text3);font-weight:600">Date of Birth</label>
+        <input value="${_fwEsc(raw)}" oninput="enrollSetDepDob(${i},this.value)" placeholder="DD/MM/YYYY" maxlength="10" inputmode="numeric"
+          style="width:100%;border:1.5px solid ${bad?'#fca5a5':'#e2e8f0'};border-radius:8px;padding:8px 10px;font-size:13px">
+        <div style="font-size:10px;color:${bad?'#dc2626':'var(--text3)'};margin-top:2px">${bad?'Invalid — use DD/MM/YYYY':'DD/MM/YYYY'}</div></div>
+    </div>`;
+  }
+
+  function relRow(rel, icon, label, disabled) {
+    const on = has(rel), i = idxOf(rel);
+    return `
+    <div style="border:1.5px solid ${on?'#93c5fd':'#e5e7eb'};background:${on?'#eff6ff':'#fff'};border-radius:12px;padding:12px 14px;margin-bottom:10px;${disabled&&!on?'opacity:.45':''}">
+      <label style="display:flex;align-items:center;gap:9px;font-size:13px;font-weight:700;color:#0f172a;cursor:${disabled&&!on?'not-allowed':'pointer'}">
+        <input type="checkbox" ${on?'checked':''} ${disabled&&!on?'disabled':''} onclick="enrollToggleRel('${rel}',this.checked)" style="width:17px;height:17px;accent-color:#1d4ed8">
+        ${icon} ${label}</label>
+      ${on ? depNameDob(i) : ''}
+    </div>`;
+  }
+
+  const childDeps = deps.map((d, idx) => ({ d, idx })).filter(x => ['Son','Daughter'].includes(x.d.relationship));
+  const childrenHtml = `
+    <div style="border:1.5px solid #e5e7eb;border-radius:12px;padding:12px 14px;margin-bottom:10px">
+      <div style="font-size:13px;font-weight:700;color:#0f172a;margin-bottom:${childDeps.length?'4px':'8px'}">🧒 Children <span style="font-weight:500;color:var(--text3)">(up to 2, below 25 yrs)</span></div>
+      ${childDeps.map(({ d, idx }, n) => `
+        <div style="border-top:${n?'1px dashed #e5e7eb':'none'};padding-top:${n?'10px':'0'};margin-top:${n?'10px':'0'}">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <select onchange="enrollSetChildRel(${idx},this.value)" style="border:1.5px solid #e2e8f0;border-radius:8px;padding:6px 10px;font-size:13px;font-weight:600;font-family:inherit">
+              <option value="Son" ${d.relationship==='Son'?'selected':''}>Son</option>
+              <option value="Daughter" ${d.relationship==='Daughter'?'selected':''}>Daughter</option>
+            </select>
+            <button onclick="removeDependent(${idx})" style="background:#fee2e2;border:none;color:var(--danger);font-size:11px;font-weight:600;padding:5px 12px;border-radius:7px;cursor:pointer">Remove</button>
+          </div>
+          ${depNameDob(idx)}
+        </div>`).join('')}
+      ${childDeps.length < 2
+        ? `<button onclick="enrollAddChild()" style="width:100%;margin-top:${childDeps.length?'10px':'0'};padding:9px;border:1.5px dashed #93c5fd;background:#eff6ff;color:#1d4ed8;border-radius:10px;font-weight:700;cursor:pointer;font-size:13px">＋ Add ${childDeps.length?'another ':''}child</button>`
+        : '<div style="font-size:12px;color:#059669;background:#f0fdf4;border:1px solid #a7f3d0;border-radius:8px;padding:8px 12px;margin-top:10px">Maximum 2 children reached.</div>'}
+    </div>`;
+
+  return `
+  <div class="section-card">
+    <div class="section-title">👨‍👩‍👧 Who do you want to add?</div>
+    <div style="background:#fef3c7;border:1px solid #fcd34d;border-radius:10px;padding:10px 14px;font-size:12px;color:#92400e;margin-bottom:14px">
+      📌 Tick each family member you want to cover, then type their name and date of birth. Coverage: Self + 1 Spouse + up to 2 Children (below 25) + 2 Parents <b>or</b> 2 Parents-in-law (max age 90, 10% co-pay on parental claims).
+    </div>
+    ${married
+      ? relRow('Spouse','💑','Spouse', false)
+      : '<div style="font-size:12px;color:var(--text3);background:#f8fafc;border-radius:8px;padding:10px 12px;margin-bottom:10px">Set <b>Married = Yes</b> above to add a spouse.</div>'}
+    ${relRow('Father','👨','Father', hasInLaws)}
+    ${relRow('Mother','👩','Mother', hasInLaws)}
+    ${relRow('Father-in-Law','👴','Father-in-law', hasParents)}
+    ${relRow('Mother-in-Law','👵','Mother-in-law', hasParents)}
+    ${childrenHtml}
+  </div>`;
+}
+
 function renderEnrollStep3() {
   const emp = enrollState.emp;
   const deps = enrollState.dependents;
@@ -2776,12 +2931,11 @@ function renderEnrollStep3() {
   ) : '';
 
   return `
-  ${fwLaunchCard()}
+  ${renderEnrollMaritalCard()}
+  ${renderEnrollMembersCard()}
   ${renderSumInsuredCard(true)}
-  ${editFormHtml}
-  ${addBarHtml}
 
-  <!-- Live Premium Table (always visible, contains member list + edit/delete) -->
+  <!-- Live Premium Table (updates as you add members / change Sum Insured) -->
   ${premiumSection}
 
   <div style="display:flex;gap:10px;margin-top:8px">
@@ -2822,12 +2976,15 @@ function renderLivePremiumTable() {
   const doj = effectiveStartDate(emp);   // gmc_inclusion_date ?? date_of_joining
   const rc  = enrollState.rateCards;
 
-  // Only include dependents with complete data
-  const completeDeps = enrollState.dependents.filter(d => d.name && d.dob);
+  // Only include dependents with complete data — keep each one's REAL index into
+  // enrollState.dependents so Remove targets the correct row.
+  const completeDeps = enrollState.dependents
+    .map((d, idx) => ({ d, idx }))
+    .filter(x => x.d.name && x.d.dob);
 
   const allMembers = [
     { name: emp.emp_name, relationship: 'Self', dob: emp.date_of_birth, isSelf: true },
-    ...completeDeps.map((d, i) => ({ name: d.name, relationship: d.relationship, dob: d.dob, depIdx: i }))
+    ...completeDeps.map(({ d, idx }) => ({ name: d.name, relationship: d.relationship, dob: d.dob, depIdx: idx }))
   ];
 
   const rows = allMembers.map(m => {
@@ -2874,12 +3031,8 @@ function renderLivePremiumTable() {
             <td style="text-align:center">
               ${r.isSelf
                 ? `<span style="color:#94a3b8;font-size:11px">Mandatory</span>`
-                : `<div style="display:flex;gap:4px;justify-content:center">
-                    <button onclick="editDepFromTable(${r.depIdx})"
-                      style="background:#dbeafe;border:none;color:#1d4ed8;cursor:pointer;font-size:11px;font-weight:600;padding:4px 8px;border-radius:6px" title="Edit">✏️ Edit</button>
-                    <button onclick="removeDependent(${r.depIdx})"
-                      style="background:#fee2e2;border:none;color:var(--danger);cursor:pointer;font-size:11px;font-weight:600;padding:4px 8px;border-radius:6px" title="Remove">✕</button>
-                  </div>`
+                : `<button onclick="removeDependent(${r.depIdx})"
+                      style="background:#fee2e2;border:none;color:var(--danger);cursor:pointer;font-size:11px;font-weight:600;padding:4px 10px;border-radius:6px" title="Remove">✕ Remove</button>`
               }
             </td>
           </tr>`).join('')}
@@ -2970,9 +3123,14 @@ function removeDependent(idx) {
 }
 
 function enrollStep3Next() {
+  if (enrollState.maritalStatus === 'married' && (!enrollState.marriageDate || !ddmmyyyyToIso(enrollState.marriageDate))) {
+    showToast('Please enter a valid Date of Marriage (DD/MM/YYYY)', 'error'); return;
+  }
   if (!enrollState.selectedSI) { showToast('Please select a Sum Insured', 'error'); return; }
   const emp = enrollState.emp;
   const doj = effectiveStartDate(emp);   // gmc_inclusion_date ?? date_of_joining
+  const _sp = enrollState.dependents.find(d => d.relationship === 'Spouse');
+  if (_sp && enrollState.marriageDate) _sp.marriage_date = ddmmyyyyToIso(enrollState.marriageDate);
 
   for (let i = 0; i < enrollState.dependents.length; i++) {
     const dep = enrollState.dependents[i];
@@ -3833,6 +3991,13 @@ window.addDependent          = addDependent;
 window.removeDependent       = removeDependent;
 window.enrollStep2Next       = enrollStep2Next;
 window.enrollStep3Next       = enrollStep3Next;
+window.enrollSetMarital      = enrollSetMarital;
+window.enrollSetMarriageDate = enrollSetMarriageDate;
+window.enrollToggleRel       = enrollToggleRel;
+window.enrollAddChild        = enrollAddChild;
+window.enrollSetChildRel     = enrollSetChildRel;
+window.enrollSetDepName      = enrollSetDepName;
+window.enrollSetDepDob       = enrollSetDepDob;
 window.openFamilyWizard      = openFamilyWizard;
 window.closeFamilyWizard     = closeFamilyWizard;
 window.renderFamilyWizard    = renderFamilyWizard;
