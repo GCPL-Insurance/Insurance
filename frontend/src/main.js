@@ -3117,10 +3117,12 @@ function refreshPremiumPreview() {
     const previewEl = document.querySelector('[data-premium-preview]');
     if (previewEl) {
       const newHtml = renderLivePremiumTable();
-      if (newHtml) previewEl.outerHTML = newHtml;
-    } else {
-      renderEnrollStep(3);
+      if (newHtml) previewEl.outerHTML = newHtml;   // swap only the preview card
     }
+    // If there is no preview element yet (e.g. Sum Insured not chosen), do NOTHING.
+    // Never full-re-render here — it rebuilds the inputs and steals focus mid-typing
+    // ("field pops out every couple of letters"). The preview appears when an SI is
+    // picked, which triggers its own renderEnrollStep(3).
   }, 600);
 }
 
